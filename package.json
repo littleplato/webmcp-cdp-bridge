@@ -1,0 +1,10 @@
+{
+  "name": "webmcp-cdp-bridge",
+  "version": "0.1.0",
+  "description": "Bridge navigator.modelContext tools from a browser tab to MCP clients via stdio",
+  "type": "module",
+  "scripts": {
+    "start": "bun src/index.ts",
+    "dev": "bun --watch src/index.ts"
+  }
+}
