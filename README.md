@@ -12,7 +12,7 @@ bridge (Bun + TypeScript, MCP over stdio)
 Claude Desktop / Claude Code / Cursor
 ```
 
-This has no dependencies as it uses Bun's native WebSocket and fetch.
+No dependencies. Uses Bun's native WebSocket and fetch.
 
 ## Prerequisites
 
@@ -48,18 +48,26 @@ Navigate to your app in that Chrome window. The bridge connects to the first `pa
 bun src/index.ts
 ```
 
-All logs go to stderr. MCP JSON-RPC is read from stdin and written to stdout.
+All logs go to stderr. You should see:
 
-Quick smoke test: pipe a `tools/list` message directly:
-
-```bash
-printf 'Content-Length: 62\r\n\r\n{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
-  | bun src/index.ts
+```
+[bridge] Fetching tab list from localhost:9222...
+[bridge] Connecting to tab: ws://localhost:9222/devtools/page/...
+[bridge] Connected to Chrome DevTools Protocol
+[bridge] MCP server ready
 ```
 
-You should see your tab's tools in the response on stdout, and CDP connection logs on stderr.
+To verify tools are being picked up from the tab, open the Chrome DevTools console on your app and run:
+
+```js
+navigator.modelContext.getTools()
+```
+
+It should return your registered tools. If it returns `[]` or throws, the issue is in the app, not the bridge.
 
 ## Claude Desktop
+
+Claude Desktop launches the bridge automatically. Because Bun is installed to `~/.bun/bin` and not in Claude Desktop's PATH, you must use the full path.
 
 Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 
@@ -67,19 +75,19 @@ Add to `~/Library/Application Support/Claude/claude_desktop_config.json`:
 {
   "mcpServers": {
     "webmcp-bridge": {
-      "command": "bun",
+      "command": "/Users/YOUR_USERNAME/.bun/bin/bun",
       "args": ["run", "/absolute/path/to/webmcp-cdp-bridge/src/index.ts"]
     }
   }
 }
 ```
 
-Restart Claude Desktop. The bridge starts automatically when Claude Desktop launches.
+Find your Bun path with `which bun` (or `ls ~/.bun/bin/bun`). Restart Claude Desktop after saving.
 
 ## Claude Code
 
 ```bash
-claude mcp add webmcp-bridge -- bun run /absolute/path/to/webmcp-cdp-bridge/src/index.ts
+claude mcp add webmcp-bridge -- /Users/YOUR_USERNAME/.bun/bin/bun run /absolute/path/to/webmcp-cdp-bridge/src/index.ts
 ```
 
 ## Environment variables
@@ -99,16 +107,16 @@ TARGET_URL=localhost:3000 bun src/index.ts
 1. On startup, the bridge fetches `http://localhost:9222/json` to find the first `page`-type tab and connects to its CDP WebSocket.
 2. When the MCP client calls `tools/list`, the bridge evaluates `navigator.modelContext.getTools()` in the tab via `Runtime.evaluate` and returns the serialisable fields (`name`, `description`, `inputSchema`).
 3. When the MCP client calls `tools/call`, the bridge evaluates `tool.execute(args)` in the tab and returns the result as an MCP text content block.
-4. All MCP communication is Content-Length–framed JSON-RPC over stdio (no MCP SDK dependency).
+4. MCP communication is newline-delimited JSON-RPC over stdio (no MCP SDK dependency).
 
 ## Project structure
 
 ```
 src/
-  index.ts   — entry point: connects to CDP, then starts MCP server
-  cdp.ts     — Chrome DevTools Protocol helpers (connect, evaluate, getTools, executeTool)
-  mcp.ts     — MCP stdio server (Content-Length framing, JSON-RPC dispatch)
-  types.ts   — shared TypeScript types
+  index.ts   - entry point: connects to CDP, then starts MCP server
+  cdp.ts     - Chrome DevTools Protocol helpers (connect, evaluate, getTools, executeTool)
+  mcp.ts     - MCP stdio server (newline-delimited JSON-RPC dispatch)
+  types.ts   - shared TypeScript types
 ```
 
 ## Known limitations

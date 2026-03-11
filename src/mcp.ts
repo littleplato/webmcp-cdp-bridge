@@ -1,12 +1,8 @@
 import type { MCPMessage, WebMCPTool } from './types.js'
 import { getTools, executeTool } from './cdp.js'
 
-let buf = Buffer.alloc(0)
-
 function send(msg: MCPMessage): void {
-  const body = JSON.stringify(msg)
-  const header = `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n`
-  process.stdout.write(header + body)
+  process.stdout.write(JSON.stringify(msg) + '\n')
 }
 
 function sendError(id: number | string | null | undefined, code: number, message: string): void {
@@ -16,7 +12,7 @@ function sendError(id: number | string | null | undefined, code: number, message
 async function handle(ws: WebSocket, msg: MCPMessage): Promise<void> {
   const { id, method, params } = msg
 
-  // Notifications have no id — no response needed
+  // Notifications have no id - no response needed
   if (id === undefined && method?.startsWith('notifications/')) return
 
   switch (method) {
@@ -25,7 +21,7 @@ async function handle(ws: WebSocket, msg: MCPMessage): Promise<void> {
         jsonrpc: '2.0',
         id,
         result: {
-          protocolVersion: '2024-11-05',
+          protocolVersion: '2025-11-25',
           serverInfo: { name: 'webmcp-cdp-bridge', version: '0.1.0' },
           capabilities: { tools: {} },
         },
@@ -75,9 +71,7 @@ async function handle(ws: WebSocket, msg: MCPMessage): Promise<void> {
       send({
         jsonrpc: '2.0',
         id,
-        result: {
-          content: [{ type: 'text', text }],
-        },
+        result: { content: [{ type: 'text', text }] },
       })
       break
     }
@@ -89,48 +83,35 @@ async function handle(ws: WebSocket, msg: MCPMessage): Promise<void> {
   }
 }
 
-export function startMCP(ws: WebSocket): void {
-  process.stdin.on('data', (chunk: Buffer) => {
-    buf = Buffer.concat([buf, chunk])
-    processBuffer(ws)
-  })
-
-  process.stdin.on('end', () => process.exit(0))
-
+export async function startMCP(ws: WebSocket): Promise<void> {
   process.stderr.write('[bridge] MCP server ready\n')
-}
 
-function processBuffer(ws: WebSocket): void {
-  while (true) {
-    const headerEnd = buf.indexOf('\r\n\r\n')
-    if (headerEnd === -1) break
+  const decoder = new TextDecoder()
+  let remainder = ''
 
-    const header = buf.slice(0, headerEnd).toString()
-    const match = header.match(/Content-Length:\s*(\d+)/i)
-    if (!match) {
-      process.stderr.write('[bridge] Bad header, clearing buffer\n')
-      buf = Buffer.alloc(0)
-      break
+  for await (const chunk of Bun.stdin.stream()) {
+    remainder += decoder.decode(chunk)
+    const lines = remainder.split('\n')
+    remainder = lines.pop()! // keep any incomplete trailing line
+
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+
+      let msg: MCPMessage
+      try {
+        msg = JSON.parse(trimmed) as MCPMessage
+      } catch {
+        process.stderr.write(`[bridge] Failed to parse: ${trimmed}\n`)
+        continue
+      }
+
+      process.stderr.write(`[bridge] <- ${msg.method ?? '(response)'} id=${msg.id ?? 'none'}\n`)
+      handle(ws, msg).catch((e: Error) => {
+        process.stderr.write(`[bridge] Error handling message: ${e.message}\n`)
+      })
     }
-
-    const contentLength = parseInt(match[1]!, 10)
-    const start = headerEnd + 4
-    if (buf.length < start + contentLength) break
-
-    const body = buf.slice(start, start + contentLength).toString()
-    buf = buf.slice(start + contentLength)
-
-    let msg: MCPMessage
-    try {
-      msg = JSON.parse(body) as MCPMessage
-    } catch {
-      process.stderr.write(`[bridge] Failed to parse message: ${body}\n`)
-      continue
-    }
-
-    process.stderr.write(`[bridge] <- ${msg.method ?? '(response)'} id=${msg.id ?? 'none'}\n`)
-    handle(ws, msg).catch((e: Error) => {
-      process.stderr.write(`[bridge] Unhandled error: ${e.message}\n`)
-    })
   }
+
+  process.exit(0)
 }

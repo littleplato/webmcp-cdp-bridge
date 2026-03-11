@@ -35,7 +35,7 @@ async function main() {
     process.exit(1)
   })
 
-  startMCP(ws)
+  await startMCP(ws)
 }
 
 main()
